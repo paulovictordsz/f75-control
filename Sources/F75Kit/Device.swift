@@ -130,17 +130,16 @@ public final class F75Device: @unchecked Sendable {
         try read(F75.Command.readPalette, length: F75.paletteLength, what: "as paletas", valid: Palette.isValid)
     }
 
-    /// Write the palette page, then re-send the unchanged lighting block so the
-    /// firmware applies it (what the official app does).
+    /// Write the palette page. It shows at once on its own (checked on this
+    /// keyboard), so the lighting block is NOT re-sent afterwards as the official
+    /// app does: every stored write makes the board blink and wears its flash.
     public func writePalette(_ page: [UInt8]) throws {
         guard Palette.isValid(page) else { throw F75Error.refused("paleta danificada.") }
         let current = try readPalette()
         if current == page { return }
         // Only the 490 palette bytes may change; padding and signature go back as read.
         guard page[490...] == current[490...] else { throw F75Error.refused("a escrita mudaria o fim da página de paletas.") }
-        let lighting = try readLighting()
         try write(F75.Command.writePalette, data: page, what: "a paleta") { try readPalette() }
-        try write(F75.Command.writeLighting, data: lighting.raw, what: "a iluminação") { try readLighting().raw }
     }
 
     public func readKeymap(layer: UInt8 = 0) throws -> [UInt8] {

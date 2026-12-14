@@ -127,12 +127,19 @@ struct LightingView: View {
             let info = Effect.named(effect)
             HStack {
                 Text("Brilho").frame(width: 80, alignment: .leading)
-                Slider(value: $brightness.value, in: 0...9, step: 1) { editing in
-                    if !editing { model.setBrightness(Int(brightness.value)) }
+                Slider(value: $brightness.value, in: 0...100, step: 1) { editing in
+                    if !editing { model.setBrightnessPercent(Int(brightness.value)) }
                 }
-                Text("\(Int(brightness.value))").monospacedDigit().frame(width: 18)
-                Button { brightness.value = 0; model.setBrightness(0) } label: { Image(systemName: "lightbulb.slash") }
+                Text("\(Int(brightness.value))%").monospacedDigit().frame(width: 38, alignment: .trailing)
+                Button { brightness.value = 0; model.setBrightnessPercent(0) } label: { Image(systemName: "lightbulb.slash") }
                     .buttonStyle(.borderless).help("Apagar as luzes")
+            }
+            if !model.canDimBelowMinimum {
+                Text("Neste efeito o mínimo é o do próprio teclado. Para ficar mais fraco, use uma cor fixa (não multicolor) ou o modo Por tecla.")
+                    .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if Int(brightness.value) > 0, Int(brightness.value) <= Dimming.lowTop {
+                Text("Abaixo de \(Dimming.lowTop + 1)% o app escurece a própria cor; em cores misturadas, o tom pode mudar um pouco.")
+                    .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             if info?.hasSpeed == true {
                 HStack {
@@ -149,7 +156,7 @@ struct LightingView: View {
                 SectionTitle("Cor do efeito")
                 HStack(spacing: 6) {
                     ForEach(0..<7, id: \.self) { i in
-                        let c = model.paletteColor(effect: effect, index: i) ?? .white
+                        let c = model.fullPaletteColor(effect: effect, index: i) ?? .white
                         Circle().fill(c.color).frame(width: 24, height: 24)
                             .overlay(Circle().strokeBorder(idx == i ? Color.primary : Color.secondary.opacity(0.3), lineWidth: idx == i ? 2.5 : 0.5))
                             .onTapGesture { model.setColorIndex(i) }
@@ -163,7 +170,7 @@ struct LightingView: View {
                     Spacer()
                     if idx < 7 {
                         Button(editingColor.value ? "Fechar" : "Personalizar cor…") {
-                            customColor.value = model.paletteColor(effect: effect, index: idx) ?? customColor.value
+                            customColor.value = model.fullPaletteColor(effect: effect, index: idx) ?? customColor.value
                             editingColor.value.toggle()
                         }
                         .controlSize(.small)
@@ -189,7 +196,7 @@ struct LightingView: View {
 
     private func sync() {
         guard let l = model.lighting else { return }
-        brightness.value = Double(l.brightness(of: l.effect))
+        brightness.value = Double(model.brightnessPercent)
         speed.value = Double(l.speed(of: l.effect))
         if l.colorIndex(of: l.effect) >= 7 { editingColor.value = false }
     }
@@ -235,7 +242,7 @@ struct PatternsView: View {
             }
 
             HStack {
-                Button("Ler do teclado") { model.editorColors = model.deviceColors }
+                Button("Ler do teclado") { model.editorColors = model.fullCustomColors }
                     .disabled(model.deviceColors.isEmpty)
                 Spacer()
                 Button("Aplicar no teclado") { model.applyColors(model.editorColors) }
@@ -390,9 +397,11 @@ struct SystemView: View {
                     Picker("Botão giratório", selection: Binding(get: { l.knob }, set: { model.setKnob($0) })) {
                         ForEach(KnobMode.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
-                    Picker("Luz lateral", selection: Binding(get: { l.sideLight }, set: { model.setSideLight($0) })) {
+                    Picker("Barra ao lado do Esc", selection: Binding(get: { l.sideLight }, set: { model.setSideLight($0) })) {
                         ForEach(SideLight.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
+                    Text("A barra só tem luz branca, sem ajuste de cor ou intensidade. Com o cabo ligado, o próprio teclado a acende para mostrar a carga da bateria, mesmo desligada aqui; isso não dá para mudar por software.")
+                        .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                     Picker("Apagar após (sem fio)", selection: Binding(get: { l.sleepSeconds }, set: { model.setSleep($0) })) {
                         ForEach(Self.sleepChoices, id: \.self) { Text("\($0 / 60) min").tag($0) }
                         if !Self.sleepChoices.contains(l.sleepSeconds) {

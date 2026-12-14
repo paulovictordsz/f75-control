@@ -28,6 +28,9 @@ final class AppModel: ObservableObject {
     private let monitor = KeyboardMonitor()
     private var device: F75Device?
     private let queue = DispatchQueue(label: "f75.hid", qos: .userInitiated)
+    /// Brightness writes are "latest wins": a write still waiting in the queue
+    /// is dropped when a newer one arrives, so the keyboard saves (and blinks) once.
+    private let dimToken = LatestToken()
     private var messageTimer: Timer?
 
     var busy: Bool { pendingJobs > 0 }
@@ -41,11 +44,22 @@ final class AppModel: ObservableObject {
 
     private var patternsURL: URL { Self.supportDir.appendingPathComponent("padroes.json") }
     private var backupURL: URL { Self.supportDir.appendingPathComponent("backup-original.json") }
+    private var dimURL: URL { Self.supportDir.appendingPathComponent("brilho.json") }
+
+    /// Full-strength colours behind what is written dimmed (see Dimming).
+    struct DimState: Codable {
+        var customScale: Double = 1
+        var baseColors: [RGB]?
+        var paletteBase: [String: RGB] = [:]
+        var paletteScale: [String: Double] = [:]
+    }
+    private var dim = DimState() { didSet { saveDim() } }
 
     init() {
         autoApplyDefault = UserDefaults.standard.bool(forKey: "autoApplyDefault")
         loadPatterns()
         originalBackup = Self.loadBackup(from: backupURL)
+        if let data = try? Data(contentsOf: dimURL), let d = try? JSONDecoder().decode(DimState.self, from: data) { dim = d }
 
         monitor.onConnect = { [weak self] dev in
             Task { @MainActor in self?.didConnect(dev) }
@@ -177,6 +191,116 @@ final class AppModel: ObservableObject {
         updateLighting { $0.setBrightness(v, of: e) }
     }
 
+    // MARK: Fine brightness (percent)
+
+    private enum DimTarget { case custom, palette(Int), levelsOnly }
+
+    private func dimTarget(_ l: LightingBlock) -> DimTarget {
+        let e = l.effect
+        if e == Effect.custom { return .custom }
+        if Effect.named(e)?.hasColor == true, l.colorIndex(of: e) < 7 { return .palette(l.colorIndex(of: e)) }
+        return .levelsOnly
+    }
+
+    /// Whether the current effect can go below the firmware's minimum.
+    var canDimBelowMinimum: Bool {
+        guard let l = lighting else { return false }
+        if case .levelsOnly = dimTarget(l) { return false }
+        return true
+    }
+
+    var brightnessPercent: Int {
+        guard let l = lighting else { return 0 }
+        let level = l.brightness(of: l.effect)
+        switch dimTarget(l) {
+        case .custom: return Dimming.percent(level: level, scale: dim.customScale, scalable: true)
+        case .palette(let c): return Dimming.percent(level: level, scale: dim.paletteScale["\(l.effect)-\(c)"] ?? 1, scalable: true)
+        case .levelsOnly: return Dimming.percent(level: level, scale: 1, scalable: false)
+        }
+    }
+
+    /// The per-key colours at full strength: the stored base if the keyboard
+    /// still shows it dimmed, otherwise what the keyboard shows.
+    var fullCustomColors: [RGB] {
+        if let b = dim.baseColors, b.map({ Dimming.scale($0, dim.customScale) }) == deviceColors { return b }
+        return deviceColors
+    }
+
+    func setBrightnessPercent(_ p: Int) {
+        guard let l = lighting, let palette else { return }
+        let e = l.effect
+        let target = dimTarget(l)
+        let isScalable: Bool = { if case .levelsOnly = target { return false }; return true }()
+        let (level, scale) = Dimming.plan(percent: p, scalable: isScalable)
+
+        // Work out every write first, then send them as ONE job that only runs
+        // if no newer brightness change has arrived in the meantime.
+        var perKey: [RGB]?
+        var palettePage: [UInt8]?
+        switch target {
+        case .custom:
+            let base = fullCustomColors
+            if scale != dim.customScale || dim.baseColors != base {
+                dim.baseColors = base
+                dim.customScale = scale
+                perKey = base.map { Dimming.scale($0, scale) }
+            }
+        case .palette(let c):
+            let key = "\(e)-\(c)"
+            guard let current = Palette.color(in: palette, effect: e, color: c) else { break }
+            let oldScale = dim.paletteScale[key] ?? 1
+            // If the palette changed elsewhere, take what it holds now as full strength.
+            var base = current
+            if let b = dim.paletteBase[key], Dimming.scale(b, oldScale) == current { base = b }
+            dim.paletteBase[key] = base
+            dim.paletteScale[key] = scale
+            let out = Dimming.scale(base, scale)
+            if out != current, let page = Palette.setting(out, in: palette, effect: e, color: c) {
+                palettePage = page
+                self.palette = page
+            }
+        case .levelsOnly:
+            break
+        }
+        let levelChanges = l.brightness(of: e) != level
+        if levelChanges {
+            var after = l
+            after.setBrightness(level, of: e)
+            lighting = after
+        }
+        guard perKey != nil || palettePage != nil || levelChanges else { return }
+
+        let token = dimToken.next()
+        run({ [dimToken] dev -> (LightingBlock, [UInt8], [RGB])? in
+            guard dimToken.isLatest(token) else { return nil }
+            if let perKey { try dev.writePerKey(perKey) }
+            if let palettePage { try dev.writePalette(palettePage) }
+            if levelChanges {
+                var fresh = try dev.readLighting()
+                fresh.setBrightness(level, of: e)
+                try dev.writeLighting(fresh)
+            }
+            return (try dev.readLighting(), try dev.readPalette(), try dev.readPerKey())
+        }, done: { [weak self] result in
+            guard let self, let (l, p, c) = result else { return }
+            self.lighting = l
+            self.palette = p
+            self.deviceColors = c
+        })
+    }
+
+    private func saveDim() {
+        try? JSONEncoder().encode(dim).write(to: dimURL, options: .atomic)
+    }
+
+    /// Full-strength colour of a palette slot (what the swatch should show).
+    func fullPaletteColor(effect: Int, index: Int) -> RGB? {
+        guard let current = paletteColor(effect: effect, index: index) else { return nil }
+        let key = "\(effect)-\(index)"
+        if let b = dim.paletteBase[key], Dimming.scale(b, dim.paletteScale[key] ?? 1) == current { return b }
+        return current
+    }
+
     func setSpeed(_ v: Int) {
         guard let e = lighting?.effect else { return }
         updateLighting { $0.setSpeed(v, of: e) }
@@ -203,7 +327,10 @@ final class AppModel: ObservableObject {
     func setPaletteColor(_ rgb: RGB) {
         guard let l = lighting, let palette else { return }
         let e = l.effect, c = l.colorIndex(of: e)
-        guard c < 7, let page = Palette.setting(rgb, in: palette, effect: e, color: c) else { return }
+        let key = "\(e)-\(c)"
+        dim.paletteBase[key] = rgb
+        let target = Dimming.scale(rgb, dim.paletteScale[key] ?? 1)
+        guard c < 7, let page = Palette.setting(target, in: palette, effect: e, color: c) else { return }
         self.palette = page
         run({ dev in
             try dev.writePalette(page)
@@ -217,8 +344,10 @@ final class AppModel: ObservableObject {
     // MARK: Per-key colours
 
     func applyColors(_ colors: [RGB], note: String = "Cores aplicadas no teclado.") {
+        dim.baseColors = colors
+        let out = colors.map { Dimming.scale($0, dim.customScale) }
         run({ dev in
-            try dev.writePerKey(colors)
+            try dev.writePerKey(out)
             var l = try dev.readLighting()
             if l.effect != Effect.custom || l.brightness(of: Effect.custom) == 0 {
                 l.effect = Effect.custom
@@ -378,4 +507,12 @@ final class AppModel: ObservableObject {
         }
         return out
     }
+}
+
+/// Thread-safe counter: each new request takes a token; only the newest is current.
+final class LatestToken: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func next() -> Int { lock.lock(); defer { lock.unlock() }; value += 1; return value }
+    func isLatest(_ t: Int) -> Bool { lock.lock(); defer { lock.unlock() }; return t == value }
 }

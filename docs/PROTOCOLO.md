@@ -25,12 +25,20 @@ Para ler, envia-se o pedido com SET_FEATURE, espera-se uns 25 ms e busca-se a re
 |---|---|
 | 10 | efeito ativo (numeração do firmware) |
 | 15 | trava do Win: 0 desligada, 1 ligada |
-| 18 | luz lateral: 0 desligada, 1 preencher, 2 respiração, 3 fixa |
+| 18 | barra branca ao lado do Esc: 0 desligada, 1 preencher, 2 respiração, 3 fixa |
+| 19–21 | cor, brilho e velocidade da barra segundo o app oficial; sem efeito no F75 (testado: o byte 20 de 2 para 0 não mudou nada) |
 | 24 | repouso em unidades de 30 s (0 = nunca) |
 | 26 | botão giratório: 0 volume/mídia, 1 iluminação |
 | 27 | sistema: 0 Windows, 1 Android, 2 Mac |
 | 58 + 2·(efeito−1) | brilho 0–9 |
 | 59 + 2·(efeito−1) | (velocidade 0–4) << 4 \| cor (0–6 paleta, 7 multicolor) |
+
+Observado neste teclado:
+
+- **Toda gravação pisca o teclado uma vez**, inclusive a da paleta sozinha. O app grava só o que mudou e junta os ajustes de brilho seguidos numa gravação só.
+- A paleta aparece sozinha, sem reenviar o bloco de iluminação depois (o app oficial reenvia; isso só gera uma segunda piscada).
+- O indicador de carga na barra ao lado do Esc é do firmware e não aparece na interface USB: não dá para desligar nem mudar a cor por software.
+- No nível de brilho 1, as cores continuam acesas até cerca de 6–12% do valor cheio, caindo de forma gradual; é o que permite o brilho abaixo do mínimo.
 | 126–127 | `5A A5` |
 
 Efeitos: 1 fixo, 2 respiração, 3 espectro, 4 ondulação na linha, 5 gotas de chuva, 6 onda, 7 ondulação, 8 estrelas, 10 cobrinha, 11 fluxo, 12 reação ao toque, 13 onda do centro, 15 roda arco-íris, 16 cascata, 17 florescer, **32 por tecla** (mostra a tabela `0x06`).
