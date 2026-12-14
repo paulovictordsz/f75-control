@@ -56,3 +56,7 @@ dist/f75 restore ~/Desktop/f75.json
 - `Sources/f75` — ferramenta de linha de comando
 - `scripts/make-icon.swift` — desenha o ícone (preto com o verde #D6FF91 do Studio Vizion) em `assets/icon-1024.png`; apague esse PNG e rode o build para regerar
 - [docs/PROTOCOLO.md](docs/PROTOCOLO.md) — o protocolo e de onde veio cada informação
+
+## Licença
+
+MIT — veja [LICENSE](LICENSE). Projeto não oficial, sem vínculo com a AULA.
