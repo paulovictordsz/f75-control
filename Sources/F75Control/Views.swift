@@ -52,17 +52,51 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("AULA F75").font(.headline)
                 HStack(spacing: 4) {
-                    Circle().fill(model.connected ? Color.green : Color.secondary).frame(width: 7, height: 7)
-                    Text(model.connected ? "Conectado pelo cabo" : "Desconectado").font(.caption).foregroundColor(.secondary)
+                    Circle().fill(model.connected || model.battery != nil ? Color.green : Color.secondary).frame(width: 7, height: 7)
+                    Text(statusText).font(.caption).foregroundColor(.secondary)
                 }
             }
             Spacer()
             if model.busy { ProgressView().controlSize(.small) }
-            if model.connected {
-                Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }
+            batteryBadge
+            if model.connected || model.battery != nil {
+                Button {
+                    if model.connected { model.refresh() } else { model.refreshBattery() }
+                } label: { Image(systemName: "arrow.clockwise") }
                     .buttonStyle(.borderless)
-                    .help("Ler o teclado de novo")
+                    .help(model.connected ? "Ler o teclado de novo" : "Ler a bateria de novo")
             }
+        }
+    }
+
+    private var statusText: String {
+        if model.connected { return "Conectado pelo cabo" }
+        if let b = model.battery { return "Conectado por \(b.link)" }
+        return "Desconectado"
+    }
+
+    @ViewBuilder private var batteryBadge: some View {
+        if let b = model.battery {
+            HStack(spacing: 4) {
+                Image(systemName: b.externalPower ? "battery.100.bolt" : Self.batteryIcon(b.level))
+                    .foregroundColor(b.level <= 15 && !b.externalPower ? .red : .primary)
+                Text(b.externalPower ? "Na tomada" : "\(b.level)%").monospacedDigit()
+            }
+            .font(.callout)
+            .help("Bateria do teclado, lida pelo \(b.link)")
+        } else if model.connected {
+            Label("Carregando", systemImage: "battery.100.bolt").font(.caption).foregroundColor(.secondary)
+                .help("Pelo cabo o teclado não informa a porcentagem. Use Bluetooth ou o receptor 2.4 GHz para ver o nível.")
+        }
+    }
+
+    private static func batteryIcon(_ level: Int) -> String {
+        switch level {
+        case ..<13: return "battery.0"
+        case ..<38: return "battery.25"
+        case ..<63: return "battery.50"
+        case ..<88: return "battery.75"
+        default: return "battery.100"
         }
     }
 
@@ -73,6 +107,10 @@ struct ContentView: View {
                 Text("Abra Ajustes do Sistema › Privacidade e Segurança › Monitoramento de Entrada, ative \"F75 Control\" e abra o app de novo.")
                     .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
                 Button("Abrir Monitoramento de Entrada") { model.openPrivacySettings() }
+            } else if model.battery != nil {
+                Text("Pelo \(model.battery!.link) o app mostra só a bateria.").font(.subheadline.weight(.semibold))
+                Text("Para mudar cores, efeitos e teclas, conecte o cabo USB-C com a chave de trás na posição de cabo. Pelo sem fio o app não grava nada no teclado, por segurança.")
+                    .font(.caption).foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("Conecte o F75 pelo cabo USB-C com a chave de trás na posição de cabo.")
                     .font(.subheadline).fixedSize(horizontal: false, vertical: true)

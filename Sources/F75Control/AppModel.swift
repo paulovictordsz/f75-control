@@ -16,6 +16,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var message: String?
     @Published private(set) var messageIsError = false
     @Published private(set) var needsPermission = false
+    /// Battery over Bluetooth / 2.4 GHz (read only); nil when not on a radio link.
+    @Published private(set) var battery: BatteryStatus?
 
     // Colour patterns, stored on this Mac.
     @Published var patterns: [ColorPattern] = [] { didSet { savePatterns() } }
@@ -26,6 +28,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var originalBackup: F75Device.Backup?
 
     private let monitor = KeyboardMonitor()
+    private let batteryMonitor = BatteryMonitor()
     private var device: F75Device?
     private let queue = DispatchQueue(label: "f75.hid", qos: .userInitiated)
     /// Brightness writes are "latest wins": a write still waiting in the queue
@@ -75,6 +78,10 @@ final class AppModel: ObservableObject {
         }
         needsPermission = !KeyboardMonitor.requestAccess()
         monitor.start()
+        batteryMonitor.onUpdate = { [weak self] status in
+            Task { @MainActor in self?.battery = status }
+        }
+        batteryMonitor.start()
     }
 
     // MARK: Connection
@@ -102,6 +109,8 @@ final class AppModel: ObservableObject {
         palette = nil
         show("F75 desconectado.")
     }
+
+    func refreshBattery() { batteryMonitor.refresh() }
 
     func openPrivacySettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {

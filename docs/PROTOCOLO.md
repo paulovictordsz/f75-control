@@ -61,3 +61,12 @@ Neste teclado, o índice **53 é Fn** e o **59 é Ctrl direito**. O aula-f75-hub
 - [bakiakyol/aula-f75-hub](https://github.com/bakiakyol/aula-f75-hub): `docs/protocol.md`, com a numeração dos efeitos, os bytes do bloco e as paletas
 - [fried0onion/OpenAula-F75](https://github.com/fried0onion/OpenAula-F75): `docs/protocols/`, com o mapa de teclas, as macros e as ressalvas de segurança
 - [TrueIG/AULA-F75-configurator](https://github.com/TrueIG/AULA-F75-configurator): os slots de efeito e o fluxo de leitura e escrita
+
+## Bateria (sem fio, só leitura)
+
+Pelo cabo não há pedido de bateria. Pelo Bluetooth (`3554:FA07`, nome "AULA-F75 5.0 KB") o macOS mostra um único dispositivo com a coleção de comandos `FF02/02`, relatório `0x13` de 20 bytes:
+
+- Pedido: `13 4A 00 … 00 5D` (último byte = soma dos bytes 0–18).
+- Resposta medida neste teclado: `13 4A 01 00 02 64 01 00 … C5`, ou seja, byte 5 = nível (`0x64` = 100%) e byte 6 = estado (`0x01` na bateria, `0x10` com energia externa).
+
+O app envia **só** esse pedido de leitura pelo sem fio. Gravar por rádio já deixou outro F75 sem digitar até reinstalar o firmware (relato do OpenAula-F75), então o app não grava nada fora do cabo. O receptor 2.4 GHz (`3554:FA09`) usa o mesmo formato segundo as referências, mas não foi testado aqui.
